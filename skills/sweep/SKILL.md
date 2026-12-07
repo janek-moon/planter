@@ -1,6 +1,6 @@
 ---
 name: sweep
-description: Use when work in a herdr or Herdr app workspace is finished and its leftovers should go — "머지했어 정리해줘", "작업 끝났어 리소스 정리해", "워크트리 지워줘", "후속 이슈 만들고 정리해줘", "PR merged, clean up", "tear down this workspace", "remove the worktree and containers for this work"
+description: Use when work in a herdr, Herdr app, or Orca workspace is finished and its leftovers should go — "머지했어 정리해줘", "작업 끝났어 리소스 정리해", "워크트리 지워줘", "후속 이슈 만들고 정리해줘", "PR merged, clean up", "tear down this workspace", "remove the worktree and containers for this work"
 ---
 
 # Sweeping Up Finished Work
@@ -9,7 +9,7 @@ description: Use when work in a herdr or Herdr app workspace is finished and its
 
 Run in the planner pane of a finished workspace. Finish what the work left behind (follow-up issues, spec edits), remove what belongs to it (docker, simulators, the worktree, the branch), and close the workspace last. **Nothing is removed unless this work demonstrably owns it, and every failed command stops the sweep before the next destructive step.**
 
-**REQUIRED BACKGROUND:** planter:collab for pane mechanics (Step 0, Hearing back from the panes, the Herdr app table).
+**REQUIRED BACKGROUND:** planter:collab for pane mechanics (Step 0, Hearing back from the panes, the Herdr app and Orca tables).
 
 ## Step 1: Pin the PR
 
@@ -29,7 +29,7 @@ This runs only in a linked worktree on a branch other than the base. In the main
 
 Do this before anything is removed or switched.
 
-1. Worker and reviewer panes have finished. Read the screen as well as the state: a pane can read `idle` while a background command runs (Claude shows `N shell still running`). Working, `blocked`, `unknown`, or a background command: STOP and report.
+1. Worker and reviewer panes have finished. Read the screen as well as the state: a pane can read `idle` while a background command runs (Claude shows `N shell still running`). Working, `blocked`, `unknown`, or a background command: STOP and report. Orca: the state is `.state` of the pane's row in `orca worktree ps --json`, in the workspace whose `.worktreeId` is `$ORCA_WORKTREE_ID`, `agents[]` (planter:workshop Orca Step 4) — only `done`, or a bare shell prompt, counts as finished; `working`, `blocked`, `waiting`, or no state: STOP and report.
 2. With a PR: `git status --porcelain` shows no modified or staged tracked file (any: STOP and report), and `git rev-parse HEAD` equals `headRefOid` (different: STOP and report). A squash merge leaves the branch unmerged in git's eyes, so this match is the proof, not `git branch -d`.
 3. Without a PR: `git fetch origin` (fails: STOP and report), then list what the base branch does not have: commits from `git log origin/<base>..HEAD --oneline` (`<base>` as planter:collab Step 2 defines it) and modified or staged tracked files from `git status --porcelain`. These go in the Step 4 warning.
 4. Record the branch name and that commit id in the plan file (`~/.claude/plans/<KEY>-<slug>.md`, or `<slug>.md` without an issue; create it if the work has none).
@@ -77,7 +77,7 @@ Never move the original issue to done; merging decides that.
 
 `<main_checkout>` is the first `worktree` path in `git worktree list --porcelain`. From here on, every shell call runs in it, because the current directory is about to disappear: set the tool's working directory (Codex `workdir`), or start the command with `cd <main_checkout> &&` (Claude Code).
 
-1. Check the worker and reviewer panes again, screen and state, as in Step 2. They may have run follow-ups since. Anything but finished: STOP and report. Then close them (`herdr pane close <pane_id>`; Herdr app `herdr-app do pane.close --pane <pane>`). Never close the planner here.
+1. Check the worker and reviewer panes again, screen and state, as in Step 2. They may have run follow-ups since. Anything but finished: STOP and report. Then close them (`herdr pane close <pane_id>`; Herdr app `herdr-app do pane.close --pane <pane>`; Orca `orca terminal close --terminal <handle> --json`, one pane at a time — never `--worktree … --all`). Never close the planner here. In Orca, closing a pane whose task is still open — one whose last turn ended without `worker_done` — mails you `Worker exited without reporting`; that is this close, not a failure.
 2. Compare each branch's current commit with the id recorded in the plan file. Different: STOP and report. This catches a commit added after Step 2.
 3. Inspect the checkout, not the main checkout you now run in: `git -C "<checkout_path>" status --porcelain --ignored --untracked-files=all`. A modified or staged tracked file: STOP and report. A path that is neither on the approved list nor inside an approved folder: STOP and ask. `git worktree remove` deletes ignored files without asking, so this comparison is what protects them.
 4. Delete the approved untracked paths and remove the checkout in one command, each path absolute and quoted. Never pass `--force`; if git refuses, STOP and report.
@@ -88,6 +88,16 @@ Never move the original issue to done; merging decides that.
 6. Append the result to the plan file: PR, follow-up PR and issue links, what was removed, what was kept. Closing the workspace erases the screen, so the file is the record.
 7. Anything skipped or kept for the user to decide: report it on screen and leave the workspace open.
 8. Otherwise, as the last action: `herdr workspace close <workspace_id>`; Herdr app `herdr-app do space.close --id <space> --confirmed true`.
+
+**Orca: a different order.** Orca closes a workspace by itself once its checkout is gone, and your own terminal goes with it — whatever you meant to do afterwards never runs. A command already running finishes first, so:
+- Do items 1–3 as written.
+- Then item 7: anything skipped or kept for the user to decide — report it on screen and stop here, with the worktree, branch, and workspace in place. Orca cannot keep the workspace open once the checkout is removed.
+- Then item 6: write the result to the plan file as what is about to be removed.
+- Then items 4 and 5 as one command, your last action:
+  ```
+  cd <main_checkout> && rm -rf -- "<checkout_path>/<untracked path>" && git worktree remove <checkout_path> && git branch -D <each recorded branch>
+  ```
+  Name every recorded branch in that one `git branch -D`, leaving out a `CLOSED` PR's branch (none left: drop the `git branch -D` step). There is no item 8: the workspace is gone when this returns. If git refuses, the chain stops, your terminal is still there — STOP and report, and correct the plan file. Use git here, not `orca worktree rm`: it is the same removal, and `--force` on either is never the way past a refusal.
 
 ## Common Mistakes
 
@@ -100,3 +110,5 @@ Never move the original issue to done; merging decides that.
 - Finishing a browser task space because its name matches, without checking `ownership` — the user may have one of the same name.
 - `docker compose down -v` — volumes hold data this work may not own.
 - Closing the workspace before writing the result to the plan file.
+- Orca: removing the worktree before writing the result — the planner's terminal closes with the checkout.
+- Orca: `orca terminal close --worktree … --all` to close the panes — it takes the planner too.

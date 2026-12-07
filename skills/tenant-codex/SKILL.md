@@ -1,6 +1,6 @@
 ---
 name: tenant-codex
-description: Use when the user asks codex (OpenAI Codex CLI) to do, fix, build, or run a task — "ask codex to fix this", "hand this to codex", "codex에게 요청해줘/시켜줘/맡겨줘", "codex로 돌려줘" — with or without naming a tmux/cmux/herdr/Herdr app session, window, pane, or surface. Not for "codex review"/"codex challenge"/"consult codex" second-opinion requests without execution
+description: Use when the user asks codex (OpenAI Codex CLI) to do, fix, build, or run a task — "ask codex to fix this", "hand this to codex", "codex에게 요청해줘/시켜줘/맡겨줘", "codex로 돌려줘" — with or without naming a tmux/cmux/herdr/Herdr app/Orca session, window, pane, or surface. Not for "codex review"/"codex challenge"/"consult codex" second-opinion requests without execution
 ---
 
 # Running codex in a Delegated Session
@@ -29,7 +29,12 @@ Follow planter:tenant-claude's herdr section with `--kind codex` (reuse when `.a
 
 Follow planter:tenant-claude's Herdr app section with `codex --no-daemon <flags>` in place of `claude <flags>` (reuse when `.status.app` = `codex`; `<env>` is `CODEX_HOME=<value> ` when yours sets it). `--no-daemon` is required: without it codex runs its commands in a background daemon outside the terminal, where hc cannot see them. The codex notices above still apply.
 
+## Orca
+
+Follow planter:tenant-claude's Orca section with `codex <flags>` in place of `claude <flags>` (reuse when `.agentIdentity` = `codex`; `<env>` is `CODEX_HOME=<value> ` when yours sets it). A codex turn ends either with `worker_done`, like claude's, or — when codex simply answers and stops — with the `escalation` whose `payload.stopReason` is `finished` (`Worker stopped without reporting`). Both are normal endings, not failures. After the second the task stays open on the pane, so the next prompt goes through `orchestration send --to dispatch:<id>` with the same id. The codex notices above still apply: an update notice, trust confirmation, or login screen satisfies the `tui-idle` wait without codex being ready, so read the screen before handing over.
+
 ## Common Mistakes
 
 - Treating the login screen as a ready composer and typing the task into it.
 - Submitting multi-line prompts line-by-line (same early-submit failure as claude).
+- Orca: treating `Worker stopped without reporting` from a codex pane as a failure — the turn ended without a report, which is a normal ending.
