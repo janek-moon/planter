@@ -1,17 +1,17 @@
 ---
 name: workshop
-description: Use when a task needs its own place to live — from an issue or not — "ABC-123 작업 시작해줘", "이 이슈로 worktree 열어줘", "이슈 만들고 브랜치 파줘", "이슈 없이 worktree만 열어줘", "start work on ABC-123", "open a worktree for this" — takes a Jira/Linear issue key, files one, or works without any issue, then opens a git worktree in a new herdr workspace or Herdr app space named after the work
+description: Use when a task needs its own place to live — from an issue or not — "ABC-123 작업 시작해줘", "이 이슈로 worktree 열어줘", "이슈 만들고 브랜치 파줘", "이슈 없이 worktree만 열어줘", "start work on ABC-123", "open a worktree for this" — takes a Jira/Linear issue key, files one, or works without any issue, then opens a git worktree in a new herdr workspace, Herdr app space, or Orca workspace named after the work
 ---
 
-# Starting Work in Its Own herdr Workspace
+# Starting Work in Its Own herdr or Orca Workspace
 
 ## Overview
 
-Turn a piece of work into a place to do it: resolve the issue, file one, or skip the tracker entirely, then open a git worktree on a conventionally named branch and label the herdr workspace with the work, and start an idle agent in each of its three panes. It stops there — prompting those agents is planter:collab's or planter:tenant's job.
+Turn a piece of work into a place to do it: resolve the issue, file one, or skip the tracker entirely, then open a git worktree on a conventionally named branch and label the workspace with the work, and start an idle agent in each of its three panes. It stops there — prompting those agents is planter:collab's or planter:tenant's job.
 
-## Step 0: herdr or the Herdr app only
+## Step 0: herdr, the Herdr app, or Orca only
 
-Requires `$HERDR_ENV` = `1` (herdr) or `$HC_TERMINAL_ID` set with `herdr-app status` exiting 0 (the Herdr app — see planter:tenant for telling them apart). There is no tmux/cmux equivalent. If neither holds, STOP and report. Steps 1, 2, and 6 are the same for both; in the Herdr app, Steps 3–5 follow the **Herdr app** section below instead.
+Requires `$HERDR_ENV` = `1` (herdr), `$HC_TERMINAL_ID` set with `herdr-app status` exiting 0 (the Herdr app), or `$ORCA_TERMINAL_HANDLE` set with Orca's runtime reachable (Orca) — see planter:tenant for the checks and for telling them apart. There is no tmux/cmux equivalent. If none holds, STOP and report. Steps 1, 2, and 6 are the same for all three; in the Herdr app, Steps 3–5 follow the **Herdr app** section below instead, and in Orca the **Orca** section.
 
 ## Step 1: Resolve the issue
 
@@ -187,9 +187,43 @@ Reuse path: list the space's terminals in `herdr-app ls` before touching anythin
 
 After each start, `hc wait <t> --timeout 60` returns `idle` once the agent is ready for input; confirm `hc get <t> --json` shows the expected `.status.app` (`claude-code` or `codex`). Anything else — typically a trust dialog for the fresh checkout — read the screen (`hc read <t> --lines 50`) and report it; do not answer it. On the reuse path, a terminal that already runs an agent (`.status.app` set) is kept as it is, as above; if its `.status.app` is not the kind that role should run, say so and ask — never stop it yourself.
 
+## Orca: Steps 3–5
+
+Orca has its own worktree command, and it opens the workspace with it. Same rules as above where not restated: fetch first, never retry under another branch name, rebase an existing branch only after the checks in Step 4, never stash or resolve anything yourself. Every `orca` call takes `--json` and runs outside the tool's sandbox (planter:tenant).
+
+**Step 3 — checkout and workspace.** `git fetch origin` (fails: STOP).
+
+- `git worktree list --porcelain` already shows the branch checked out: reuse that path — unless it is the main checkout (the first `worktree` entry): then STOP and report, because the panes and the rebase would land in the user's main workspace and planter:sweep could never remove it. Otherwise never call `worktree create` for it — Orca would not refuse, it would quietly make a second branch named `<branch>-2`. Find its workspace with `orca worktree show --worktree "path:<checkout_path>" --json` and keep `.result.worktree.id`. Not found: the checkout exists but Orca does not track it — STOP and report.
+- Otherwise:
+
+  ```
+  orca worktree create --name "<branch, every / turned into ->" --branch <branch> --base-branch <base> --no-parent --json
+  ```
+
+  Read `.result.worktree.id` (`<repo id>::<path>`) and `.result.worktree.path` — the checkout lands under Orca's own workspace folder, not `~/.herdr/worktrees`, so take the path from the reply. `--branch` uses the name exactly as given; a branch that exists locally and is not checked out anywhere is checked out as it is, and `--base-branch` only seeds a new one. `--no-parent` keeps the work from being filed under whatever workspace you happen to run in. Check `.result.worktree.branch` is `refs/heads/<branch>`: anything else means Orca renamed it — STOP and report, do not continue on the other name. It does not switch the user's view; pass `--activate` only when they asked to jump there.
+- Either way, name the workspace: `orca worktree set --worktree "id:<worktree id>" --display-name "<label>" --json`.
+- Any error: STOP and report it as-is.
+
+**Step 4 — panes.** Same shape: `planner` down the left side, `reviewer` top right, `worker` below it, all in one tab. `orca terminal list --worktree "id:<worktree id>" --json` lists the workspace's terminals; a new workspace has one shell, which becomes the planner (the repo's settings may have opened more — use the first shell and leave the others alone). Roles are pane titles: `orca terminal set-pane-title --terminal <handle> --title <planner|reviewer|worker> --json`, found again as `.paneTitle` in that list. The other two are opened as splits in Step 5. Title the planner only after the first split exists: on a workspace that was just created the title call on its lone terminal comes back `ok: false`, and succeeds once the tab has been split. Check `ok` on every title call — an untitled pane cannot be found again.
+
+Reuse path: list before touching anything, and create only what is missing — never a second worker or reviewer. The rebase checks of Step 4 apply unchanged, with this in place of `herdr pane get`: `orca worktree ps --json` → `agents[]` of the workspace whose `.worktreeId` is the worktree id, each joined to a terminal by `.paneKey` = `<tabId>:<leafId>`. A pane is safe when it has no `agents[]` row and its screen shows a shell prompt, or its agent's `.state` is `done` — an agent sitting at its prompt reads `done`, even one that was never prompted. `working`, `blocked`, `waiting`, or no state: STOP and report.
+
+**Step 5 — agents.** Defaults, overrides, and the codex fallback are the table above. Command per kind: claude `claude --model <model> --effort <level>`, codex `codex -m <model> -c model_reasoning_effort=<level>` (the daemon setup above is herdr's and does not apply). `<env>` is the Herdr app's: always `PLANTER_WORK=<work name> COMPOSE_PROJECT_NAME=<work name> `, then `CLAUDE_CONFIG_DIR=<value> CODEX_HOME=<value> ` for whichever your own environment sets, each value quoted with `printf %q`, into every pane whatever its kind. A secret-carried profile is still never put on a command line. `--command` takes one string, written here inside single quotes: a value that itself contains a single quote would end it early — STOP and report rather than guess at the quoting.
+
+- Reviewer, then worker — the reviewer a split of the planner, the worker a split of the reviewer:
+  ```
+  orca terminal split --terminal <planner_handle> --direction vertical --command '<env><reviewer command>; exec "$SHELL" -l' --json
+  orca terminal split --terminal <reviewer_handle> --direction horizontal --command '<env><worker command>; exec "$SHELL" -l' --json
+  ```
+  Each returns the new pane at `.result.split.handle`; title it with its role right away, and title the planner after the first of them. `vertical` splits left/right and `horizontal` top/bottom, so this gives the full-height planner on the left and the worker under the reviewer. A split opens in the checkout and leaves the user's focus where it was. `exec "$SHELL" -l` leaves a shell behind if the agent exits.
+- Planner: read its screen (`orca terminal read --terminal <planner_handle> --screen --json`) until it shows a shell prompt — a shell that was just opened may still be loading its startup files — then `orca terminal send --terminal <planner_handle> --text '<env><planner command>' --enter --json`.
+- On the reuse path, only a pane with no agent and a shell prompt on screen gets one, started the way the planner is. A running agent stays as it is; if its `.agentIdentity` is not the kind that role should run, say so and ask — never stop it yourself.
+
+After each start, `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 60000 --json`, then confirm `orca terminal show --terminal <handle> --json` gives the expected `.result.terminal.agentIdentity` (`claude` or `codex`; it can trail the wait by a few seconds). The wait is also satisfied by a dialog — typically the trust prompt for the fresh checkout — so read the screen; report a dialog, do not answer it.
+
 ## Step 6: Report
 
-Workspace (or space) id and label, checkout path, branch, the work name, the issue URL when there is one, and each pane with the agent, kind, model, effort, and profile it runs. The agents sit idle — the work itself starts when the user runs planter:collab in the planner pane, or hands a task over through planter:tenant.
+Workspace (or space; in Orca the worktree id) and label, checkout path, branch, the work name, the issue URL when there is one, and each pane with the agent, kind, model, effort, and profile it runs. The agents sit idle — the work itself starts when the user runs planter:collab in the planner pane, or hands a task over through planter:tenant.
 
 ## Common Mistakes
 
@@ -202,3 +236,5 @@ Workspace (or space) id and label, checkout path, branch, the work name, the iss
 - Creating the worktree without `git fetch origin` first — the branch starts from a stale base.
 - Stashing or resolving a rebase conflict yourself on the reuse path — abort and report instead.
 - Running `pane run` exports into a pane that already runs an agent — the text lands in its input box.
+- Orca: calling `worktree create` for a branch that is already checked out — it succeeds on a new branch named `<branch>-2`.
+- Orca: predicting the checkout path instead of reading it from the reply.

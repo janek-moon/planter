@@ -1,6 +1,6 @@
 ---
 name: tenant-claude
-description: Use when a task delegated to a tmux/cmux/herdr/Herdr app session, window, pane, or surface should run under the claude CLI — "run this with claude in a new split", "새 창에서 claude로 시켜줘", "다른 claude에게 맡겨줘" — the default planter runner when the user names no other tool
+description: Use when a task delegated to a tmux/cmux/herdr/Herdr app/Orca session, window, pane, or surface should run under the claude CLI — "run this with claude in a new split", "새 창에서 claude로 시켜줘", "다른 claude에게 맡겨줘" — the default planter runner when the user names no other tool
 ---
 
 # Running claude in a Delegated Session
@@ -67,8 +67,34 @@ herdr recognizes the agent and reports its state, so Steps 1–3 collapse into a
    - `idle` / `done` — read the result: `hc read <t> --lines 200`. A follow-up question also settles; if the response ends in a question, report it instead of declaring done.
    - `.started` is `false` — the prompt did not land; read the screen before sending again (it may still have arrived). `.wait.reason` = `timeout` — read the pane, report interim status, then `hc wait <t> --timeout 600`. A wait on a terminal that is already idle or done returns at once, so waiting again cannot miss a turn that ended in between.
 
+## Orca
+
+Orca recognizes the agent too, and a task reaches it as an Orca Task instead of typed input — so no startup polling and no capture comparison, and Orca tells you when the turn ends. Never type the task into the pane with `orca terminal send`; Orca reserves that for shells. Pass `--json` on every call.
+
+1. **Launch or reuse.** If `orca terminal show --terminal <handle> --json` shows `.result.terminal.agentIdentity` = `claude`, reuse it. Otherwise launch it in a new split (Create in planter:tenant Step 2) by adding the program as `--command`:
+   `--command '<env>claude <flags>; exec "$SHELL" -l'`
+   `<env>` is `CLAUDE_CONFIG_DIR=<value> ` when your own environment sets it (quote the value with `printf %q`); `exec "$SHELL" -l` leaves a shell behind when claude exits. A pane the user already has at a shell prompt: `orca terminal send --terminal <handle> --text '<env>claude <flags>' --enter --json` — starting a program at a shell prompt is what that command is for. Then `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 60000 --json`, and confirm `.agentIdentity` is `claude` (it can trail the wait by a few seconds — read it again for up to 10 s). The wait is also satisfied by a trust or permission dialog, so read the screen (`orca terminal read --terminal <handle> --screen --json`) before going on; a dialog is reported, not answered.
+2. **Hand over.** Write the prompt to a file in the scratch directory — multi-line text never goes on the command line — then:
+   `orca orchestration worker-start --environment local --spec-file <file> --task-title "<a few words>" --terminal <handle> --json`
+   Keep `.result.dispatchId` (`ctx_…`); `.result.state` = `ready` means the pane took the task. Orca wraps the prompt in its own worker preamble, which tells the agent how to report back — add no report instruction of your own. Error `terminal_busy`: an earlier task is still open on that pane, and the error names its Dispatch id. Send to that instead: `orca orchestration send --environment local --to dispatch:<id> --subject "<a few words>" --body-file <file> --json`. Never run `orchestration worker-stop` to free the pane. A later prompt to the same pane also goes through that `send`; when its reply carries a `dispatchId`, that is the id to use from then on.
+3. **Wait and read.** `orca orchestration check --environment local --wait --timeout-ms 600000 --json` blocks until mail arrives (keepalive lines go to stderr). The mail is for every task you have out, so match each message's `payload.dispatchId` to the id you hold — mail for another Dispatch belongs to that hand-off. Branch on the message `type`:
+   - `worker_done`, or `escalation` whose `payload.stopReason` is `finished` (the agent ended its turn without reporting — the same thing for your purposes): the report is sent from inside the turn, so first `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 600000 --json` and check `orca orchestration worker-show --dispatch <dispatchId> --json` gives `.result.activity` = `idle` (not yet: wait again), read the screen — if it says work is still going (Claude shows `N shell still running` after pushing a long command to the background), wait for `tui-idle` again once that has finished — then read the result: `orca orchestration worker-read --dispatch <dispatchId> --json`. A follow-up question also ends a turn; if the response ends in a question, report it instead of declaring done.
+   - `escalation` `Worker is waiting for permission`: a permission request or question dialog. Read the screen and report; do not send keys.
+   - `escalation` with `payload.stopReason` = `exited` or `lost` (`Worker exited without reporting`, `Worker lost without reporting`): the agent in the pane is gone, or Orca can no longer tell. Read the screen and `orca orchestration worker-show --dispatch <id> --json`, and report what they show; do not start a second agent or resend on your own.
+   - Any other `escalation`: read the screen and report it.
+   - `question`: the agent asked you through Orca. Answer it yourself only when the answer follows from the task; otherwise ask the user. Reply with `orca orchestration reply --id <message id> --body-file <file> --json`, then wait again.
+   - The wait times out: read the pane, report interim status, then run the same wait again. Do not loop on `check` without `--wait`.
+
+   If Orca types `You have 1 orchestration message. Run orca orchestration check …` into your own input instead, that is the same mail arriving while you were not waiting: run the command it names and branch the same way.
+
+Fire-and-forget: stop after item 2 once `.result.state` is `ready`.
+
+Orca only wakes you on mail. A pane that stalls without any — a dialog Orca does not recognize — is not detected; the user sees it in the pane, and a wait that times out is the moment to read the screen.
+
 ## Common Mistakes
 
 - Sending the prompt before the input box renders — keystrokes land in the shell.
 - Multi-line prompts via repeated send-keys + Enter — submits the first line alone.
 - Auto-answering trust/permission dialogs without user authorization.
+- Orca: typing the task into the agent's pane with `orca terminal send`, or running `orchestration worker-stop` because the pane was `terminal_busy`.
+- Orca: reading the result as soon as the `worker_done` mail arrives — the turn may still be writing its answer; wait for `tui-idle` first.

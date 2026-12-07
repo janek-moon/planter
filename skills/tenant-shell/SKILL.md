@@ -1,6 +1,6 @@
 ---
 name: tenant-shell
-description: Use when a task delegated to a tmux/cmux/herdr/Herdr app session, window, pane, or surface is a plain shell command — "npm test를 옆 패널에서 돌려줘", "run this command in another split" — or the user asks for a plain shell instead of an AI agent in the target session
+description: Use when a task delegated to a tmux/cmux/herdr/Herdr app/Orca session, window, pane, or surface is a plain shell command — "npm test를 옆 패널에서 돌려줘", "run this command in another split" — or the user asks for a plain shell instead of an AI agent in the target session
 ---
 
 # Running a Shell Command in a Delegated Session
@@ -29,6 +29,7 @@ Send it literally, then Enter as a separate event:
 - cmux: `cmux send --surface <ref> '<wrapped command>'` then `cmux send-key --surface <ref> enter`
 - herdr: `herdr pane run <pane_id> '<wrapped command>'` — sends text and Enter atomically, so no separate Enter
 - Herdr app: see the Herdr app section below — it uses a different wrapper
+- Orca: see the Orca section below — the Herdr app wrapper, polled
 
 The payload for `cmux send` must stay single-line with no `\n`/`\r`/`\t` two-character escape sequences — cmux interprets those as Enter/Tab keys and would submit mid-string.
 
@@ -63,6 +64,24 @@ A new target is a shell split from planter:tenant Step 2 (no `argv`). Either way
 ```
 
 Start the wait first, in the background, because it only sees output printed after it starts: `hc wait <t> --output 'PLANTER_END_<id>=' --timeout 600`. Then `hc send <t> '<wrapped command>'` (text and Enter in one call). When the wait returns `reason: output`, read the result line `PLANTER_END_<id>=<code>` from `hc read <t> --lines 200` — `0` is DONE, anything else FAIL. On `reason: timeout`, report interim status and wait again.
+
+## Orca
+
+A new target is a shell split from planter:tenant Step 2 (no `--command`). Step 1 checks the prompt with `orca terminal read --terminal <handle> --screen --json` — a just-opened shell may still be loading its startup files; read again until the prompt shows. Then note where the output stream stands: `orca terminal read --terminal <handle> --json` → `.result.terminal.nextCursor`. `null` means this terminal has no cursors to page: poll with `--screen` instead of `--cursor`, and look for the result line there.
+
+Use the wrapper from the Herdr app section, so the result line carries the exit code:
+
+```
+<command>; echo "PLANTER_END_""<id>=$?"
+```
+
+`orca terminal send --terminal <handle> --text '<wrapped command>' --enter --json` sends text and Enter in one call. Orca has no blocking wait on output, so poll per the monitoring contract (every 15–30 s), reading only what came after the cursor:
+
+```
+orca terminal read --terminal <handle> --cursor <cursor> --limit 1000 --json | jq -r '.result.terminal.tail[]' | grep -E '^PLANTER_END_<id>=[0-9]+$'
+```
+
+A whole line `PLANTER_END_<id>=<code>` is the result — `0` is DONE, anything else FAIL; the echoed command cannot match because of the split quote and the `$?`. When `.result.terminal.limited` is true and `.nextCursor` differs from `.latestCursor`, there is more to read: page on from `.nextCursor`. The lines between the command and the sentinel are the output for the report. `orca terminal wait --for exit` waits for the terminal itself to exit, not for a command in it.
 
 ## Step 4: Report
 

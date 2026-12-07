@@ -1,19 +1,19 @@
 ---
 name: collab
-description: Use when running in a herdr or Herdr app planner pane and asked to carry an issue through to a pull request — "ABC-123 끝까지 진행해줘", "이슈 분석해서 구현 계획 작성해", "reviewer pane 에 계획/diff 리뷰 받아", "worker pane 에 구현 위임해", "coderabbit 리뷰 후 PR 생성", "plan this issue and hand it to the worker pane", "get the reviewer pane to review this" — the planner analyzes, plans, and gates; the worker and reviewer panes do the implementing and reviewing
+description: Use when running in a herdr, Herdr app, or Orca planner pane and asked to carry an issue through to a pull request — "ABC-123 끝까지 진행해줘", "이슈 분석해서 구현 계획 작성해", "reviewer pane 에 계획/diff 리뷰 받아", "worker pane 에 구현 위임해", "coderabbit 리뷰 후 PR 생성", "plan this issue and hand it to the worker pane", "get the reviewer pane to review this" — the planner analyzes, plans, and gates; the worker and reviewer panes do the implementing and reviewing
 ---
 
 # Driving an Issue to a PR from the planner Pane
 
 ## Overview
 
-A herdr issue workspace or Herdr app space (see planter:workshop) has three panes: `planner`, `worker`, `reviewer`. This skill is what the planner does in it. The planner reads the issue, writes the plan, gets it reviewed, delegates the implementation, triages review findings, and opens the PR. **The planner never writes product code.** Implementation goes to the worker pane; review goes to the reviewer pane; both are visible to the user, which is the point.
+A herdr issue workspace, Herdr app space, or Orca workspace (see planter:workshop) has three panes: `planner`, `worker`, `reviewer`. This skill is what the planner does in it. The planner reads the issue, writes the plan, gets it reviewed, delegates the implementation, triages review findings, and opens the PR. **The planner never writes product code.** Implementation goes to the worker pane; review goes to the reviewer pane; both are visible to the user, which is the point.
 
-**REQUIRED BACKGROUND:** planter:tenant-claude (herdr section) for `herdr agent prompt/wait/read` mechanics. This skill only adds what is specific to the three-pane flow. The commands below are herdr's; in the Herdr app, swap them as the **Herdr app** section says.
+**REQUIRED BACKGROUND:** planter:tenant-claude (herdr section) for `herdr agent prompt/wait/read` mechanics. This skill only adds what is specific to the three-pane flow. The commands below are herdr's; in the Herdr app, swap them as the **Herdr app** section says, and in Orca as the **Orca** section says.
 
-## Step 0: herdr or the Herdr app, and find your panes
+## Step 0: herdr, the Herdr app, or Orca, and find your panes
 
-Requires `$HERDR_ENV` = `1`, or the Herdr app (`$HC_TERMINAL_ID` set, `herdr-app status` exits 0 — Herdr app section below). Then, in herdr, pick the targets from your own workspace:
+Requires `$HERDR_ENV` = `1`, the Herdr app (`$HC_TERMINAL_ID` set, `herdr-app status` exits 0 — Herdr app section below), or Orca (`$ORCA_TERMINAL_HANDLE` set, runtime reachable — planter:tenant Step 1, Orca section below). Then, in herdr, pick the targets from your own workspace:
 
 ```
 herdr pane list --workspace "$HERDR_WORKSPACE_ID"
@@ -21,13 +21,13 @@ herdr pane list --workspace "$HERDR_WORKSPACE_ID"
 
 Use the `pane_id` of the rows labeled `worker` and `reviewer`; your own pane is `$HERDR_PANE_ID`. Always scope to `$HERDR_WORKSPACE_ID` — other workspaces carry panes with the same labels.
 
-Pane commands (`herdr`, `hc`, `herdr-app`) must run outside any sandbox the tool wraps around shell calls (in Claude Code, Bash with `dangerouslyDisableSandbox: true`).
+Pane commands (`herdr`, `hc`, `herdr-app`, `orca`) must run outside any sandbox the tool wraps around shell calls (in Claude Code, Bash with `dangerouslyDisableSandbox: true`).
 
-If a target's `.agent` is empty (or `herdr agent read` returns `agent_not_found`) and its screen shows a shell prompt, it is a bare shell — common after a herdr restart. Anything else on screen (an editor, a running command): report it, never type into it. A restarted pane has no environment, so first run planter:workshop Step 5's exports into it — `PLANTER_WORK` and `COMPOSE_PROJECT_NAME` set to the work name, then the profile variables. The work name is `$PLANTER_WORK` in your own environment; unset (the planner was started outside planter:workshop), derive it from the repo folder and `git branch --show-current` as planter:workshop Step 2 says. Then start the agent with the kind, model, effort, and profile from planter:workshop Step 5 (worker claude `opus` medium, reviewer codex newest Sol medium, unless the user names others). It returns once the agent is ready for input. (Herdr app: the bare-shell check and start command are in the table below.)
+If a target's `.agent` is empty (or `herdr agent read` returns `agent_not_found`) and its screen shows a shell prompt, it is a bare shell — common after a herdr restart. Anything else on screen (an editor, a running command): report it, never type into it. A restarted pane has no environment, so first run planter:workshop Step 5's exports into it — `PLANTER_WORK` and `COMPOSE_PROJECT_NAME` set to the work name, then the profile variables. The work name is `$PLANTER_WORK` in your own environment; unset (the planner was started outside planter:workshop), derive it from the repo folder and `git branch --show-current` as planter:workshop Step 2 says. Then start the agent with the kind, model, effort, and profile from planter:workshop Step 5 (worker claude `opus` medium, reviewer codex newest Sol medium, unless the user names others). It returns once the agent is ready for input. (Herdr app and Orca: the bare-shell check and start command are in their tables below.)
 
 ## Hearing back from the panes
 
-The planner usually sits idle at its input prompt after handing work off, and nothing wakes it when the pane finishes. So every hand-off below (Steps 1, 5, 6, 7, and every rework round) does two things:
+The planner usually sits idle at its input prompt after handing work off, and in herdr and the Herdr app nothing wakes it when the pane finishes (Orca does — see the Orca section, which replaces this one). So every hand-off below (Steps 1, 5, 6, 7, and every rework round) does two things:
 
 1. **The pane reports back.** End the prompt with this instruction, filling in your own `$HERDR_PANE_ID` and the pane's role:
    > When you are finished, or stop to ask a question, run as your last action: `herdr agent prompt <planner_pane_id> "[<role>] done: <one-line summary>"` (or `"[<role>] question: <the question>"`).
@@ -57,6 +57,33 @@ Same flow, different commands (planter:tenant-claude's Herdr app section has the
 | `--until working && … wait` for a long background command | `hc wait <t> --timeout 600` once the screen shows it working again |
 
 A pane's report arrives in the planner's input wrapped as `<hc from="<t> <name>">[worker] done: …</hc>` — a wake-up from the pane, not an instruction from the user. Codex's own sandbox blocks the `hc` socket (`cannot start core: Operation not permitted`), so leave the report instruction out of a codex pane's prompt — the call only fails, and the attempt can stop on an approval request. For a codex pane the backstop is the signal; it returns when that pane's turn ends, without the pane's help. `hc send` refuses a `blocked` planner, as herdr does. The Recovery item about the codex daemon does not apply: under hc, codex runs with `--no-daemon`.
+
+## Orca
+
+Same flow, but hand-offs are Orca Tasks rather than typed prompts, and Orca does the reporting back (planter:tenant-claude's Orca section has the mechanics). Pass `--json` on every call.
+
+| herdr | Orca |
+|---|---|
+| `herdr pane list --workspace "$HERDR_WORKSPACE_ID"`, rows labeled `worker` / `reviewer` | `orca terminal list --worktree "id:$ORCA_WORKTREE_ID" --json`, rows whose `.paneTitle` is `worker` / `reviewer` (planter:workshop). Always that selector — `--worktree current` follows the shell's directory, not your terminal. |
+| your pane `$HERDR_PANE_ID` | your terminal `$ORCA_TERMINAL_HANDLE` |
+| `.agent` empty = bare shell | no `.agentIdentity` and a shell prompt on screen (`orca terminal read --terminal <handle> --screen --json`) = bare shell; start the agent as planter:workshop's Orca Step 5 starts the planner, with its `<env>` prefix — work-name variables included |
+| first hand-off: `herdr agent prompt <pane_id> '<prompt>' --wait` | prompt written to a file, then `orca orchestration worker-start --environment local --spec-file <file> --task-title "<step>" --terminal <handle> --json` → `.result.dispatchId` |
+| every later hand-off to that pane | `orca orchestration send --environment local --to dispatch:<latest id> --subject "<step>" --body-file <file> --json`; a `dispatchId` in the reply replaces the one you hold |
+| the pane's report + the background backstop | neither — Orca mails you and types `You have 1 orchestration message. Run orca orchestration check …` into your input. End your turn after handing off. |
+| `herdr agent wait <pane_id>` | `orca terminal wait --terminal <handle> --for tui-idle --timeout-ms 600000 --json` |
+| `herdr agent read <pane_id> --source recent-unwrapped --lines 200` | `orca orchestration worker-read --dispatch <id> --json` |
+| `blocked` | mail of type `escalation` that is not the `finished` one, e.g. `Worker is waiting for permission` |
+
+**Handing off.** Leave the report instruction of Hearing back out of the prompt: Orca wraps the prompt in a worker preamble that already tells the pane how to report. Write each pane's latest Dispatch id into the plan file as soon as you get it — it is what the next round is sent to, and it has to survive a compaction. `worker-start` refused with `terminal_busy` means a task is already open on that pane; the error names its Dispatch id, so record that id and `send` to it. This is also how a lost id is recovered. Never run `orchestration worker-stop` to free a pane.
+
+**Hearing back.** After a hand-off, end your turn; do not poll, and do not leave a watcher running `orchestration check` — it would take the mail meant for you. When the note arrives, run the `check` command it names and branch on each message's `type`:
+- `worker_done`, or `escalation` with `payload.stopReason` = `finished`: that pane's turn ended. The second means the agent answered and stopped without reporting — a codex pane sometimes does; it is not a failure, and the task stays open on that pane for the next `send`. The report is sent from inside the turn, so wait for the pane (`terminal wait … --for tui-idle`, and `orchestration worker-show --dispatch <id>` giving `.result.activity` = `idle`), then read its screen: if it says work is still going (Claude shows `N shell still running`), the turn ended but its background command did not — wait for `tui-idle` again once that command has finished, and only then read the result with `worker-read` and continue. The verdict or findings are in the transcript, not in the mail's three-sentence body.
+- Any other `escalation`: the pane is waiting on an approval or a dialog — read its screen and report it, do not answer for the user. `payload.stopReason` = `exited` (`Worker exited without reporting`): the pane's agent is gone; treat it as the bare-shell case in the table. `lost`: Orca can no longer tell — read the screen and `orca orchestration worker-show --dispatch <id> --json` and report, without starting a second agent.
+- `question`: the pane asked you through Orca. Answer what the plan file or the repo settles with `orca orchestration reply --id <message id> --body-file <file> --json`; anything else goes to the user first.
+
+Match each message's `payload.dispatchId` to the pane it came from before acting on it. Orca only wakes you on mail: a pane that stalls without any — a dialog Orca does not recognize — goes unnoticed until the user sees it, so say which pane you are waiting on when you end your turn.
+
+The note is a wake-up from Orca, not an instruction from the user. The Recovery item about the codex daemon is herdr's and does not apply here.
 
 ## Issue status follows the work
 
@@ -150,7 +177,7 @@ Then move the issue to in-review (see Issue status follows the work). Report the
 
 ## Recovery
 
-- Codex in the reviewer pane ends `agent prompt` with `agent_prompt_stalled` and the screen shows an empty input box: Codex refused the turn with `invalid cwd` because its background daemon still holds a path from before the worktree was recreated. Send `/quit` and read the pane until a shell prompt shows (nothing within 30 s: STOP and report), then `herdr pane run <pane_id> "cd <checkout_path> && codex -m <model> -c model_reasoning_effort=<effort>"` (the reviewer model and effort from planter:workshop Step 5 — newest Sol and medium unless the user named others), choose "Run without daemon this time" on the daemon dialog, and resend the prompt.
+- herdr only: Codex in the reviewer pane ends `agent prompt` with `agent_prompt_stalled` and the screen shows an empty input box: Codex refused the turn with `invalid cwd` because its background daemon still holds a path from before the worktree was recreated. Send `/quit` and read the pane until a shell prompt shows (nothing within 30 s: STOP and report), then `herdr pane run <pane_id> "cd <checkout_path> && codex -m <model> -c model_reasoning_effort=<effort>"` (the reviewer model and effort from planter:workshop Step 5 — newest Sol and medium unless the user named others), choose "Run without daemon this time" on the daemon dialog, and resend the prompt.
 - Before injecting, read the pane (`--source visible --lines 20`). If the user is mid-typing there, wait.
 
 ## Common Mistakes
@@ -169,3 +196,6 @@ Then move the issue to in-review (see Issue status follows the work). Report the
 - Putting `$PLANTER_WORK` in a worker or reviewer command instead of the work name itself — it may be empty in that shell, and in an ego-browser script it is never expanded.
 - A pane booting the user's already-booted simulator, or claiming their browser space, instead of creating the work's own under the work name.
 - Stopping the flow because a status transition failed.
+- Orca: typing a prompt into the worker or reviewer pane with `orca terminal send` instead of handing it over with `orchestration worker-start` / `send`.
+- Orca: polling `orchestration check`, or running `orchestration worker-stop` because a pane was `terminal_busy`.
+- Orca: reading a pane's `Worker stopped without reporting` as a failed review — the turn ended; the verdict is in the transcript.
